@@ -1,0 +1,278 @@
+﻿<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>質点の運動（速度・加速度を別窓表示）</title>
+<style>
+  body { font-family: sans-serif; display: flex; gap: 10px; }
+  #left { display: flex; flex-direction: column; }
+  #controls { margin-bottom: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
+  #controls label { font-size: 12px; }
+  #controls input { width: 120px; }
+  canvas { border: 1px solid #333; background: #fafafa; }
+</style>
+</head>
+<body>
+
+<div id="left">
+  <h3>質点の運動シミュレーション（数式入力対応）</h3>
+
+  <div id="controls">
+    <label>質量 m:
+      <input type="number" id="mass" value="1" step="0.1">
+    </label>
+    <label>v0x:
+      <input type="number" id="v0x" value="5" step="0.5">
+    </label>
+    <label>v0y:
+      <input type="number" id="v0y" value="5" step="0.5">
+    </label>
+
+    <label>Fx(t,x,y,vx,vy):
+      <input type="text" id="Fx" value="0">
+    </label>
+    <label>Fy(t,x,y,vx,vy):
+      <input type="text" id="Fy" value="-9.8">
+    </label>
+
+    <label>Δt:
+      <input type="number" id="dt" value="0.05" step="0.01">
+    </label>
+
+    <button id="startBtn">開始</button>
+    <button id="stopBtn">停止</button>
+  </div>
+
+  <canvas id="traj" width="600" height="400"></canvas>
+</div>
+
+<div id="right">
+  <h4>速度ベクトル</h4>
+  <canvas id="vel" width="250" height="250"></canvas>
+
+  <h4>加速度ベクトル</h4>
+  <canvas id="acc" width="250" height="250"></canvas>
+</div>
+
+<script>
+const traj = document.getElementById('traj');
+const ctxT = traj.getContext('2d');
+
+const vel = document.getElementById('vel');
+const ctxV = vel.getContext('2d');
+
+const acc = document.getElementById('acc');
+const ctxA = acc.getContext('2d');
+
+// 原点を左下にする
+const origin = { x: 40, y: traj.height - 40 };
+const scale = 20;
+
+// 座標変換
+function toCanvas(x, y) {
+  return { x: origin.x + x * scale, y: origin.y - y * scale };
+}
+
+// 矢印描画
+function drawArrow(ctx, x1, y1, x2, y2, color) {
+  const head = 8;
+  const dx = x2 - x1, dy = y2 - y1;
+  const ang = Math.atan2(dy, dx);
+
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 2;
+
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(x2, y2);
+  ctx.lineTo(x2 - head * Math.cos(ang - Math.PI/6),
+             y2 - head * Math.sin(ang - Math.PI/6));
+  ctx.lineTo(x2 - head * Math.cos(ang + Math.PI/6),
+             y2 - head * Math.sin(ang + Math.PI/6));
+  ctx.closePath();
+  ctx.fill();
+}
+
+let xs, ys, vxs, vys;
+let FxFunc, FyFunc;
+let dt, m;
+let t;
+let step;
+let animID = null;
+
+function startSimulation() {
+  m   = parseFloat(document.getElementById('mass').value);
+  const v0x = parseFloat(document.getElementById('v0x').value);
+  const v0y = parseFloat(document.getElementById('v0y').value);
+  dt  = parseFloat(document.getElementById('dt').value);
+
+  FxFunc = Function("t","x","y","vx","vy", `return ${document.getElementById('Fx').value};`);
+  FyFunc = Function("t","x","y","vx","vy", `return ${document.getElementById('Fy').value};`);
+
+  xs = [0];
+  ys = [0];
+  vxs = [v0x];
+  vys = [v0y];
+
+  t = 0;
+  step = 0;
+
+  if (animID) cancelAnimationFrame(animID);
+  animate();
+}
+
+function rk4_step(x, y, vx, vy, t, dt, FxFunc, FyFunc, m) {
+
+  function ax_func(t, x, y, vx, vy) {
+    return FxFunc(t, x, y, vx, vy) / m;
+  }
+  function ay_func(t, x, y, vx, vy) {
+    return FyFunc(t, x, y, vx, vy) / m;
+  }
+
+  // k1
+  const k1_x  = vx;
+  const k1_y  = vy;
+  const k1_vx = ax_func(t, x, y, vx, vy);
+  const k1_vy = ay_func(t, x, y, vx, vy);
+
+  // k2
+  const k2_x  = vx + 0.5 * dt * k1_vx;
+  const k2_y  = vy + 0.5 * dt * k1_vy;
+  const k2_vx = ax_func(t + dt/2, x + 0.5*dt*k1_x, y + 0.5*dt*k1_y, k2_x, k2_y);
+  const k2_vy = ay_func(t + dt/2, x + 0.5*dt*k1_x, y + 0.5*dt*k1_y, k2_x, k2_y);
+
+  // k3
+  const k3_x  = vx + 0.5 * dt * k2_vx;
+  const k3_y  = vy + 0.5 * dt * k2_vy;
+  const k3_vx = ax_func(t + dt/2, x + 0.5*dt*k2_x, y + 0.5*dt*k2_y, k3_x, k3_y);
+  const k3_vy = ay_func(t + dt/2, x + 0.5*dt*k2_x, y + 0.5*dt*k2_y, k3_x, k3_y);
+
+  // k4
+  const k4_x  = vx + dt * k3_vx;
+  const k4_y  = vy + dt * k3_vy;
+  const k4_vx = ax_func(t + dt, x + dt*k3_x, y + dt*k3_y, k4_x, k4_y);
+  const k4_vy = ay_func(t + dt, x + dt*k3_x, y + dt*k3_y, k4_x, k4_y);
+
+  // 合成
+  const x_next  = x  + dt * (k1_x  + 2*k2_x  + 2*k3_x  + k4_x ) / 6;
+  const y_next  = y  + dt * (k1_y  + 2*k2_y  + 2*k3_y  + k4_y ) / 6;
+  const vx_next = vx + dt * (k1_vx + 2*k2_vx + 2*k3_vx + k4_vx) / 6;
+  const vy_next = vy + dt * (k1_vy + 2*k2_vy + 2*k3_vy + k4_vy) / 6;
+
+  return { x_next, y_next, vx_next, vy_next };
+}
+
+
+function animate() {
+  const x  = xs[step];
+  const y  = ys[step];
+  const vx = vxs[step];
+  const vy = vys[step];
+
+  const Fx = FxFunc(t, x, y, vx, vy);
+  const Fy = FyFunc(t, x, y, vx, vy);
+
+  const ax = Fx / m;
+  const ay = Fy / m;
+
+const r = rk4_step(x, y, vx, vy, t, dt, FxFunc, FyFunc, m);
+
+const x2  = r.x_next;
+const y2  = r.y_next;
+const vx2 = r.vx_next;
+const vy2 = r.vy_next;
+
+
+  vxs.push(vx2);
+  vys.push(vy2);
+  xs.push(x2);
+  ys.push(y2);
+
+  t += dt;
+  step++;
+
+// --- 軌道キャンバス ---
+ctxT.clearRect(0, 0, traj.width, traj.height);
+
+// 軌道
+ctxT.strokeStyle = "#0077cc";
+ctxT.lineWidth = 2;
+ctxT.beginPath();
+let p = toCanvas(xs[0], ys[0]);
+ctxT.moveTo(p.x, p.y);
+for (let i = 1; i <= step; i++) {
+  const q = toCanvas(xs[i], ys[i]);
+  ctxT.lineTo(q.x, q.y);
+}
+ctxT.stroke();
+
+// 現在位置（丸印）
+const pos = toCanvas(x2, y2);
+ctxT.fillStyle = "black";
+ctxT.beginPath();
+ctxT.arc(pos.x, pos.y, 5, 0, Math.PI * 2);
+ctxT.fill();
+
+
+// --- 速度ベクトル窓 ---
+ctxV.clearRect(0, 0, vel.width, vel.height);
+ctxV.font = "14px sans-serif";
+ctxV.fillStyle = "black";
+ctxV.fillText(`vx = ${vx2.toFixed(2)}`, 10, 20);
+ctxV.fillText(`vy = ${vy2.toFixed(2)}`, 10, 40);
+
+const cxV = 125, cyV = 150;
+const vScale = 10;
+
+// 合成ベクトル（太線）
+ctxV.lineWidth = 3;
+drawArrow(ctxV, cxV, cyV, cxV + vx2 * vScale, cyV - vy2 * vScale, "red");
+
+// vx 成分（水平）
+ctxV.lineWidth = 1.5;
+drawArrow(ctxV, cxV, cyV, cxV + vx2 * vScale, cyV, "orange");
+
+// vy 成分（垂直）
+drawArrow(ctxV, cxV, cyV, cxV, cyV - vy2 * vScale, "orange");
+
+
+  // --- 加速度ベクトル窓 ---
+// --- 加速度ベクトル窓 ---
+ctxA.clearRect(0, 0, acc.width, acc.height);
+ctxA.font = "14px sans-serif";
+ctxA.fillStyle = "black";
+ctxA.fillText(`ax = ${ax.toFixed(2)}`, 10, 20);
+ctxA.fillText(`ay = ${ay.toFixed(2)}`, 10, 40);
+
+const cxA = 125, cyA = 150;
+const aScale = 50;
+
+// 合成ベクトル（太線）
+ctxA.lineWidth = 3;
+drawArrow(ctxA, cxA, cyA, cxA + ax * aScale, cyA - ay * aScale, "green");
+
+// ax 成分（水平）
+ctxA.lineWidth = 1.5;
+drawArrow(ctxA, cxA, cyA, cxA + ax * aScale, cyA, "lime");
+
+// ay 成分（垂直）
+drawArrow(ctxA, cxA, cyA, cxA, cyA - ay * aScale, "lime");
+
+
+  animID = requestAnimationFrame(animate);
+}
+
+document.getElementById('startBtn').onclick = startSimulation;
+document.getElementById('stopBtn').onclick = () => {
+  if (animID) cancelAnimationFrame(animID);
+};
+</script>
+
+</body>
+</html>
